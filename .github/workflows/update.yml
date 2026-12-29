@@ -1,0 +1,49 @@
+name: Update Graham dashboard data
+
+on:
+  # 北京时间工作日 19:30（UTC 11:30）检查一次；A股节假日不会造点。
+  schedule:
+    - cron: "30 11 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gra-dashboard-data-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install public data dependencies
+        run: pip install -r automation/requirements.txt
+
+      - name: Fetch, align and validate free market data
+        run: python automation/tools/update_free_channel.py
+
+      - name: Publish validated channel data into the single-file page
+        run: python automation/tools/publish_channel.py
+
+      - name: Commit only when published data changed
+        run: |
+          if git diff --quiet; then
+            echo "No new published data; keep the current page."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html automation/data
+          git commit -m "data: update Eastmoney All-A and ChinaBond snapshot"
+          git push
