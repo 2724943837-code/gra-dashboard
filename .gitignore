@@ -1,0 +1,12 @@
+# 原始数据与研究文件不上传
+*.xlsx
+*.xls
+work/
+研究/
+历史版本/
+分析材料/
+__pycache__/
+*.bak
+_c.txt
+_dom.txt
+_proto/
