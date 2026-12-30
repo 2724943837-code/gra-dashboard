@@ -30,8 +30,14 @@ jobs:
       - name: Install public data dependencies
         run: pip install -r automation/requirements.txt
 
-      - name: Fetch, align and validate free market data
+      - name: Fetch, align and validate monthly Graham channel data
         run: python automation/tools/update_free_channel.py
+
+      - name: Fetch daily ETF shares from SSE/SZSE and roll up by month
+        run: python automation/tools/update_etf_shares.py
+
+      - name: Rebuild channel packet with updated ETF ratio
+        run: python automation/tools/update_free_channel.py --offline
 
       - name: Publish validated channel data into the single-file page
         run: python automation/tools/publish_channel.py

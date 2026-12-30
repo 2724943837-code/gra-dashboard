@@ -40,8 +40,9 @@ def main():
         raise RuntimeError("Refusing to publish: channel audit did not pass")
     if not (channel.get("channelMeta") or {}).get("dataThrough"):
         raise RuntimeError("Refusing to publish: missing channel dataThrough")
-    if len((channel.get("daily") or {}).get("dates") or []) < 250:
-        raise RuntimeError("Refusing to publish: fewer than 250 aligned daily points")
+    monthly_dates = ((channel.get("series") or {}).get("graham") or {}).get("dates") or []
+    if len(monthly_dates) < 200:
+        raise RuntimeError("Refusing to publish: fewer than 200 aligned monthly points")
 
     with open(args.html, encoding="utf-8") as handle:
         old_html = handle.read()

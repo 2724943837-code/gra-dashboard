@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""Eastmoney All-A + ChinaBond free data pipeline for the valuation channel.
+"""Eastmoney All-A + ChinaBond free data pipeline (月度格指唯一口径)。
 
 Network mode refreshes the persisted snapshot. Offline mode rebuilds from the
 last good snapshot. No Excel, WorkBuddy connector, or private credential is used.
 A point is emitted only when PE, ChinaBond 10Y and index close share the date.
+占流通市值数据来自 static（由 update_etf_shares.py 以同一最新已发布交易日为锚更新）。
 """
 import argparse
 import copy
 import datetime as dt
 import json
 import os
-import statistics
 import sys
 
 import requests
@@ -59,7 +59,7 @@ def fetch_eastmoney_trend():
         if pe > 0:
             out[d] = pe
     if len(out) < 200:
-        raise RuntimeError("东财周频历史异常缩短: %d" % len(out))
+        raise RuntimeError("东财估值趋势历史异常缩短: %d" % len(out))
     return dict(sorted(out.items()))
 
 
@@ -123,47 +123,6 @@ def aligned_rows(dates, pe_map, bond_map, sh_map, hs_map=None):
     return rows, dropped
 
 
-def iso_week(d):
-    y, w, _ = dt.date.fromisoformat(d).isocalendar()
-    return "%04d-W%02d" % (y, w)
-
-
-def inclusive_stats(rows):
-    import numpy as np
-    g = np.array([r["g"] for r in rows], dtype=float)
-    n = len(g)
-    mid = np.full(n, np.nan); sd = np.full(n, np.nan)
-    return g, mid, sd
-
-
-def inclusive_payload(rows, window, label):
-    import numpy as np
-    if not rows:
-        return None
-    g, mid, sd = inclusive_stats(rows)
-    for i in range(window - 1, len(g)):
-        values = g[i - window + 1:i + 1]
-        mid[i] = values.mean(); sd[i] = values.std()
-    up = mid + base.BOLL_K * sd
-    low = mid - base.BOLL_K * sd
-    sell = mid + base.SELL_RATIO * (up - mid)
-    def clean(values, digits=4):
-        return [None if np.isnan(v) else round(float(v), digits) for v in values]
-    ordered = sorted(g)
-    return {
-        "n": window, "k": base.BOLL_K, "label": label,
-        "dates": [r["date"] for r in rows],
-        "wk": [iso_week(r["date"]) for r in rows],
-        "g": clean(g), "pe": [r["pe"] for r in rows], "bond": [r["bond"] for r in rows],
-        "close": [r["close"] for r in rows],
-        "hs300": [r.get("hs300") for r in rows],
-        "mid": clean(mid), "up": clean(up), "low": clean(low), "sell": clean(sell),
-        "z": [None if np.isnan(sd[i]) or sd[i] == 0 else round(float((g[i] - mid[i]) / sd[i]), 3) for i in range(len(g))],
-        "pos": [None if np.isnan(low[i]) or up[i] == low[i] else round(float((g[i] - low[i]) / (up[i] - low[i]) * 100), 1) for i in range(len(g))],
-        "pct": [round(100.0 * sum(1 for x in ordered if x <= g[i]) / len(ordered), 1) for i in range(len(g))],
-    }
-
-
 def refresh_snapshot(seed_path, snapshot_path, offline=False):
     seed = load_json(seed_path)
     old = load_json(snapshot_path) if os.path.exists(snapshot_path) else {}
@@ -171,31 +130,23 @@ def refresh_snapshot(seed_path, snapshot_path, offline=False):
         if not old:
             raise RuntimeError("离线构建缺少已有快照: " + snapshot_path)
         return old
-    weekly_pe = fetch_eastmoney_trend()
-    latest_date = max(weekly_pe)
-    latest_pe = weekly_pe[latest_date]
+    trend_pe = fetch_eastmoney_trend()
+    latest_date = max(trend_pe)
+    latest_pe = trend_pe[latest_date]
     old_bond = ((old.get("raw") or {}).get("bond")) or {}
-    if old_bond:
-        start_year = max(2005, int(max(old_bond)[:4]) - 1)
-    else:
-        start_year = 2005
+    start_year = max(2005, int(max(old_bond)[:4]) - 1) if old_bond else 2005
     bond = fetch_bond_map(start_year, int(latest_date[:4]), old_bond)
     sh = fetch_price_map("sh000001")
     hs = fetch_price_map("sh000300")
     monthly_pe = dict(seed["monthly"])
     monthly_pe.update((old.get("raw") or {}).get("monthlyPE") or {})
-    daily_pe = dict(seed["daily"])
-    daily_pe.update((old.get("raw") or {}).get("dailyPE") or {})
-    daily_pe[latest_date] = latest_pe
-    # The current month follows the latest published day; prior months stay fixed.
+    # 当月跟随最新已发布交易日；此前月份保持定格。
     current_month = latest_date[:7]
     monthly_pe = {d: v for d, v in monthly_pe.items() if d[:7] != current_month}
     monthly_pe[latest_date] = latest_pe
     monthly, drop_m = aligned_rows(monthly_pe, monthly_pe, bond, sh, hs)
-    daily, drop_d = aligned_rows(daily_pe, daily_pe, bond, sh, hs)
-    weekly, drop_w = aligned_rows(weekly_pe, weekly_pe, bond, sh, hs)
-    if len(monthly) < 250 or len(daily) < 250 or len(weekly) < 200:
-        raise RuntimeError("对齐后覆盖不足: 月%d 日%d 周%d" % (len(monthly), len(daily), len(weekly)))
+    if len(monthly) < 250:
+        raise RuntimeError("月度对齐后覆盖不足: %d" % len(monthly))
     snapshot = {
         "meta": {
             "schemaVersion": "1.0.0",
@@ -206,13 +157,10 @@ def refresh_snapshot(seed_path, snapshot_path, offline=False):
             "latestPE": {"date": latest_date, "value": latest_pe},
             "rule": "PE、国债和指数收盘必须同日有值；周末/节假日不造点；失败不覆盖上一版快照。",
         },
-        "raw": {"monthlyPE": dict(sorted(monthly_pe.items())), "dailyPE": dict(sorted(daily_pe.items())),
-                "weeklyPE": weekly_pe, "bond": bond},
-        "monthly": monthly, "daily": daily, "weekly": weekly,
-        "dropped": {"monthly": drop_m, "daily": drop_d, "weekly": drop_w},
+        "raw": {"monthlyPE": dict(sorted(monthly_pe.items())), "bond": bond},
+        "monthly": monthly,
+        "dropped": {"monthly": drop_m},
     }
-    # No new published point means no new release: preserve the last successful
-    # timestamp so the scheduled workflow does not create empty daily commits.
     if old:
         old_comparable = copy.deepcopy(old)
         new_comparable = copy.deepcopy(snapshot)
@@ -233,10 +181,6 @@ def build_channel(snapshot, static):
     PE = [r["pe"] for r in monthly]
     n = len(G)
     boll = base.build_boll(GD, G)
-    end_series = {"dates": GD, "g": G, "close": C, "bond": Y, "pe": PE,
-                  "hs300": [r["hs300"] for r in monthly]}
-    daily = inclusive_payload(snapshot["daily"], base.DAILY_N, "250 日（≈1 年）")
-    weekly = inclusive_payload(snapshot["weekly"], base.WEEKLY_N, "130 周（≈2.5 年）")
     gcur = G[-1]
     pct = sum(1 for x in G if x <= gcur) / n * 100
     pos = (gcur - boll["low"][-1]) / (boll["up"][-1] - boll["low"][-1]) * 100
@@ -254,24 +198,16 @@ def build_channel(snapshot, static):
             "source": "东财全A 800000.EI PE_TTM + 中债国债10年",
             "generatedAt": snapshot["meta"]["generatedAt"],
             "monthCoverage": {"from": GD[0], "to": GD[-1], "months": n},
-            "coverage": {
-                "M": {"from": GD[0], "to": GD[-1], "count": n, "point": "月末；当月显示最新已发布日"},
-                "W": {"from": weekly["dates"][0], "to": weekly["dates"][-1], "count": len(weekly["dates"]), "point": "周频发布点；本周显示最新已发布日"},
-                "D": {"from": daily["dates"][0], "to": daily["dates"][-1], "count": len(daily["dates"]), "point": "真实交易日；每日累计"},
-            },
+            "coverage": {"M": {"from": GD[0], "to": GD[-1], "count": n, "point": "月末；当月显示最新已发布日"}},
             "sources": snapshot["meta"],
-            "monthPointAvailability": {"end": True, "start": False, "mid": False},
-            "monthPointNote": "新主口径当前仅开放月末；月初/月中历史尚未回补，不用旧源混算。",
         },
         "bollTbl": base.build_boll_tbl(G, C, n),
         "bollCmp": None, "bollCmpG": None,
-        "weekly": weekly, "daily": daily, "calendarDaily": static["calendarDaily"],
         "boll": boll,
-        "monthPoints": {"start": None, "mid": None, "end": end_series},
         "series": {
             "graham": {"dates": GD, "values": G, "pe": PE, "bond": Y},
             "sh": {"dates": GD, "close": C},
-            "hs300": {"dates": GD, "close": end_series["hs300"]},
+            "hs300": {"dates": GD, "close": [r["hs300"] for r in monthly]},
             "etf": etf_series,
         },
         "etfRatio": etf,
@@ -291,7 +227,6 @@ def build_channel(snapshot, static):
         },
         "history": hist[::-1],
     }
-    # These optional comparison tables are retained only when their inputs exist.
     try:
         data["bollCmp"], data["bollCmpG"] = base.build_boll_cmp(GD, G, C, n)
     except Exception as exc:
@@ -300,18 +235,19 @@ def build_channel(snapshot, static):
 
 
 def audit_snapshot(snapshot, channel):
-    dropped = snapshot.get("dropped") or {}
+    dropped = ((snapshot.get("dropped") or {}).get("monthly")) or {}
+    rows = snapshot["monthly"]
     return {
         "generatedAt": snapshot["meta"]["generatedAt"], "status": "PASS",
         "latest": snapshot["meta"]["latestPE"],
         "coverage": channel["channelMeta"]["coverage"],
-        "counts": {"monthly": len(snapshot["monthly"]), "weekly": len(snapshot["weekly"]), "daily": len(snapshot["daily"])},
-        "droppedCounts": {freq: {k: len(v) for k, v in fields.items()} for freq, fields in dropped.items()},
-        "droppedSamples": {freq: {k: v[-8:] for k, v in fields.items()} for freq, fields in dropped.items()},
+        "counts": {"monthly": len(rows)},
+        "droppedCounts": {k: len(v) for k, v in dropped.items()},
+        "droppedSamples": {k: v[-8:] for k, v in dropped.items()},
         "checks": {
-            "positivePEBond": all(r["pe"] > 0 and r["bond"] > 0 for f in ("monthly", "weekly", "daily") for r in snapshot[f]),
-            "uniqueSortedDates": all([r["date"] for r in snapshot[f]] == sorted(set(r["date"] for r in snapshot[f])) for f in ("monthly", "weekly", "daily")),
-            "grahamFormula": all(abs(r["g"] - round(100 / r["pe"] / r["bond"], 4)) < 1e-9 for f in ("monthly", "weekly", "daily") for r in snapshot[f]),
+            "positivePEBond": all(r["pe"] > 0 and r["bond"] > 0 for r in rows),
+            "uniqueSortedDates": [r["date"] for r in rows] == sorted(set(r["date"] for r in rows)),
+            "grahamFormula": all(abs(r["g"] - round(100 / r["pe"] / r["bond"], 4)) < 1e-9 for r in rows),
         },
     }
 
@@ -333,8 +269,8 @@ def main():
         raise RuntimeError("数据核验失败: " + json.dumps(audit["checks"]))
     dump_json(args.out, channel)
     dump_json(args.audit, audit)
-    print("PASS 月%d 周%d 日%d | 截至 %s | PE %.2f | 中债10年 %.4f | G %.4f" % (
-        len(snapshot["monthly"]), len(snapshot["weekly"]), len(snapshot["daily"]), channel["channelMeta"]["dataThrough"],
+    print("PASS 月%d | 截至 %s | PE %.2f | 中债10年 %.4f | G %.4f" % (
+        len(snapshot["monthly"]), channel["channelMeta"]["dataThrough"],
         channel["stats"]["pe"], channel["stats"]["bond"], channel["stats"]["g"]))
     print("输出", args.out)
 

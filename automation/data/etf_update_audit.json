@@ -1,0 +1,23 @@
+{
+  "status": "PASS",
+  "mode": "online",
+  "checkedAt": "2026-12-30 14:41:02",
+  "tradeDate": "2026-12-29",
+  "action": "append_month",
+  "sharesByCode": {
+    "510300": 681.5,
+    "510310": 378.32,
+    "510330": 251.43,
+    "159919": 213.15
+  },
+  "totalShares": 1524.4,
+  "ratio": 2.707,
+  "k": 0.001776,
+  "szseNav": 4.1125,
+  "close159919": 4.112,
+  "warnings": [],
+  "sources": {
+    "sse": "akshare.fund_etf_scale_sse(20261229)",
+    "szse": "akshare.fund_etf_scale_szse()"
+  }
+}
