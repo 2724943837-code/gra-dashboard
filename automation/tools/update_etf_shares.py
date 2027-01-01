@@ -16,9 +16,12 @@
 """
 import argparse
 import datetime
+import io
 import json
 import os
 import sys
+
+import requests
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOD = os.path.dirname(HERE)
@@ -80,18 +83,48 @@ def fetch_sse(date_str):
     return out if all(c in out and out[c] > 0 for c in SSE_CODES) else None
 
 
+SZSE_URLS = (
+    "https://fund.szse.cn/api/report/ShowReport",
+    "https://www.szse.cn/api/report/ShowReport",  # 备用域名：GitHub Actions 上 fund 子域偶发连接重置
+)
+
+
 def fetch_szse():
-    import akshare as ak
-    df = ak.fund_etf_scale_szse()
-    if df is None or df.empty or "基金代码" not in df.columns:
-        return None, None
-    for _, row in df.iterrows():
-        if str(row.get("基金代码", "")).zfill(6) == SZSE_CODE:
-            v = row.get("基金份额")
-            nav = row.get("净值")
-            if v is not None and v == v and float(v) > 0:
-                return round(float(v) / UNIT, 2), (float(nav) if nav is not None and nav == nav else None)
-    return None, None
+    """深交所 ETF 基金份额（当前收盘快照）。先走 fund 子域，失败换主站域名并重试。"""
+    import pandas as pd
+    last_err = None
+    for url in SZSE_URLS:
+        for attempt in (1, 2):
+            try:
+                resp = requests.get(
+                    url,
+                    params={"SHOWTYPE": "xlsx", "CATALOGID": "1000_lf", "TABKEY": "tab1", "random": "0.0761"},
+                    headers={"Referer": "https://www.szse.cn/marketdata/fundslist/index.html",
+                             "User-Agent": "Mozilla/5.0"},
+                    timeout=25,
+                )
+                resp.raise_for_status()
+                df = pd.read_excel(io.BytesIO(resp.content), engine="openpyxl", dtype=str)
+                if df is None or df.empty or "基金代码" not in df.columns:
+                    last_err = "%s 返回空表" % url
+                    continue
+                share_col = next((c for c in df.columns if "规模" in str(c) and "份" in str(c)), None)
+                nav_col = next((c for c in df.columns if str(c).strip() == "净值"), None)
+                for _, row in df.iterrows():
+                    if str(row.get("基金代码", "")).zfill(6) == SZSE_CODE:
+                        raw = str(row.get(share_col, "")).replace(",", "")
+                        v = float(raw) if raw not in ("", "nan", "None") else 0.0
+                        nav = row.get(nav_col) if nav_col else None
+                        try:
+                            nav = float(str(nav).replace(",", "")) if nav not in (None, "", "nan") else None
+                        except ValueError:
+                            nav = None
+                        if v > 0:
+                            return round(v / UNIT, 2), nav
+                last_err = "%s 未返回 %s" % (url, SZSE_CODE)
+            except Exception as exc:
+                last_err = "%s: %s %s" % (url, type(exc).__name__, str(exc)[:120])
+    raise RuntimeError(last_err or "深交所份额抓取失败")
 
 
 def close_of_159919(date_str):
@@ -227,7 +260,7 @@ def main():
         "warnings": warnings,
         "sources": {
             "sse": "akshare.fund_etf_scale_sse(%s)" % use_date.replace("-", ""),
-            "szse": "akshare.fund_etf_scale_szse()",
+            "szse": "深交所ETF份额报表（fund.szse.cn / www.szse.cn 自动回退）",
         },
     })
     print("ETF份额更新：%s  动作=%s  合计 %.2f 亿份  占比 %.3f%%  明细=%s"

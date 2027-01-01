@@ -1,9 +1,26 @@
 {
-  "status": "SKIPPED",
+  "status": "PASS",
   "mode": "online",
-  "checkedAt": "2027-01-01 01:17:21",
+  "checkedAt": "2027-01-01 09:18:34",
+  "tradeDate": "2026-12-31",
   "triedDates": [
     "2026-12-31"
   ],
-  "reason": "深交所份额抓取失败：ConnectionError ('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer'))"
+  "action": "replace_current_month",
+  "sharesByCode": {
+    "510300": 718.5,
+    "510310": 378.92,
+    "510330": 250.87,
+    "159919": 217.34
+  },
+  "totalShares": 1565.63,
+  "ratio": 2.781,
+  "k": 0.001776,
+  "szseNav": 4.153,
+  "close159919": 4.189,
+  "warnings": [],
+  "sources": {
+    "sse": "akshare.fund_etf_scale_sse(20261231)",
+    "szse": "深交所ETF份额报表（fund.szse.cn / www.szse.cn 自动回退）"
+  }
 }
