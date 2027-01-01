@@ -1,25 +1,25 @@
 {
   "schema": 1,
-  "dataThrough": "2026-12-30",
+  "dataThrough": "2026-12-31",
   "stats": {
-    "g": 3.3083,
+    "g": 3.2553,
     "pct": 99.2,
-    "z": 1.91,
+    "z": 1.76,
     "bandLow": 1.9487,
     "bandMid": 2.6437,
     "bandUp": 3.3388,
-    "pos": 97.8,
-    "sh": 3583.569,
-    "pe": 19.39,
-    "bond": 1.5589,
-    "ep": 5.16,
+    "pos": 94.0,
+    "sh": 3610.972,
+    "pe": 19.64,
+    "bond": 1.5641,
+    "ep": 5.09,
     "gSh": null,
     "g300": null,
-    "etfNow": 1524.4,
+    "etfNow": 1565.63,
     "etfPrev": 515.25,
     "etfMax": 2516.74,
     "etfMaxDate": "2025-06-30",
-    "ratioNow": 2.707,
+    "ratioNow": 2.781,
     "ratioPrev": 0.915,
     "ratioMax": 4.469,
     "ratioMaxDate": "2025-06-30",
@@ -37,10 +37,10 @@
     "mid": 2.6437,
     "up": 3.3388,
     "sell": 2.9092,
-    "z": 1.91
+    "z": 1.76
   },
   "etfRatio": {
     "k": 0.001776,
-    "last": 2.707
+    "last": 2.781
   }
 }

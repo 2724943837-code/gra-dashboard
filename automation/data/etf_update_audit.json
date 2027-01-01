@@ -1,23 +1,26 @@
 {
   "status": "PASS",
   "mode": "online",
-  "checkedAt": "2026-12-30 14:41:02",
-  "tradeDate": "2026-12-29",
-  "action": "append_month",
+  "checkedAt": "2027-01-01 09:09:57",
+  "tradeDate": "2026-12-31",
+  "triedDates": [
+    "2026-12-31"
+  ],
+  "action": "replace_current_month",
   "sharesByCode": {
-    "510300": 681.5,
-    "510310": 378.32,
-    "510330": 251.43,
-    "159919": 213.15
+    "510300": 718.5,
+    "510310": 378.92,
+    "510330": 250.87,
+    "159919": 217.34
   },
-  "totalShares": 1524.4,
-  "ratio": 2.707,
+  "totalShares": 1565.63,
+  "ratio": 2.781,
   "k": 0.001776,
-  "szseNav": 4.1125,
-  "close159919": 4.112,
+  "szseNav": 4.153,
+  "close159919": 4.189,
   "warnings": [],
   "sources": {
-    "sse": "akshare.fund_etf_scale_sse(20261229)",
+    "sse": "akshare.fund_etf_scale_sse(20261231)",
     "szse": "akshare.fund_etf_scale_szse()"
   }
 }

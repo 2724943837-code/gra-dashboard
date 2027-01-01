@@ -44,14 +44,25 @@ def write_json(path, obj):
 
 
 def candidate_dates(channel, explicit=None, static=None):
-    """与上方月度格指共用同一「最新已发布交易日」锚点。"""
+    """与上方月度格指共用同一「最新已发布交易日」锚点；上交所份额 T+1 发布，
+    当日抓不到时自动回退到前几个工作日，直到拿到已发布的那一天。"""
     if explicit:
         return [explicit]
     gd = ((channel.get("series") or {}).get("graham") or {}).get("dates") or []
     if gd:
-        return [gd[-1]]
-    cal = ((static or {}).get("calendarDaily")) or (channel.get("calendarDaily")) or []
-    return list(reversed(cal[-8:]))
+        first = gd[-1]
+    else:
+        cal = ((static or {}).get("calendarDaily")) or (channel.get("calendarDaily")) or []
+        if not cal:
+            return []
+        first = cal[-1]
+    out = []
+    d = datetime.date.fromisoformat(first)
+    while len(out) < 6:
+        if d.weekday() < 5:  # 跳过周末；节假日由抓取失败后继续回退处理
+            out.append(d.isoformat())
+        d -= datetime.timedelta(days=1)
+    return out
 
 
 def fetch_sse(date_str):
@@ -125,25 +136,49 @@ def main():
 
     channel = load_json(args.channel) if os.path.exists(args.channel) else {}
     dates = candidate_dates(channel, args.date, static)
-    sse_data, use_date, nav = None, None, None
+    sse_data, use_date, nav, tried = None, None, None, []
     for d in dates:
         try:
             sse_data = fetch_sse(d)
         except Exception as exc:
-            print("WARN 上交所 %s 抓取失败：%s" % (d, str(exc)[:160]))
+            print("WARN 上交所 %s 抓取失败：%s %s" % (d, type(exc).__name__, str(exc)[:220]))
             sse_data = None
+        tried.append(d)
         if sse_data:
             use_date, sse_data = d, sse_data
             break
     if not sse_data:
-        raise SystemExit("上交所份额抓取失败，保留上一版静态输入不覆盖（已尝试：%s）" % ", ".join(dates[:3]))
+        # ETF 份额不是主口径：抓不到时保留上一版静态输入，记 SKIPPED 警告，
+        # 不阻断当天格指更新与发布（否则主指标会一起停更）。
+        write_json(args.audit, {
+            "status": "SKIPPED", "mode": "online",
+            "checkedAt": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "triedDates": tried,
+            "reason": "上交所日度份额尚未发布或接口不可用，沿用上一版静态输入",
+        })
+        print("::warning::上交所份额抓取失败，沿用上一版静态输入（已尝试：%s）" % ", ".join(tried))
+        return
 
     try:
         szse_shares, nav = fetch_szse()
     except Exception as exc:
-        raise SystemExit("深交所份额抓取失败，保留上一版静态输入不覆盖：%s" % str(exc)[:160])
+        write_json(args.audit, {
+            "status": "SKIPPED", "mode": "online",
+            "checkedAt": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "triedDates": tried,
+            "reason": "深交所份额抓取失败：%s %s" % (type(exc).__name__, str(exc)[:180]),
+        })
+        print("::warning::深交所份额抓取失败，沿用上一版静态输入：%s %s" % (type(exc).__name__, str(exc)[:180]))
+        return
     if not szse_shares:
-        raise SystemExit("深交所未返回 159919 份额，保留上一版静态输入不覆盖")
+        write_json(args.audit, {
+            "status": "SKIPPED", "mode": "online",
+            "checkedAt": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "triedDates": tried,
+            "reason": "深交所未返回 159919 份额，沿用上一版静态输入",
+        })
+        print("::warning::深交所未返回 159919 份额，沿用上一版静态输入")
+        return
 
     shares = dict(sse_data)
     shares[SZSE_CODE] = szse_shares
@@ -181,6 +216,7 @@ def main():
         "mode": "online",
         "checkedAt": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "tradeDate": use_date,
+        "triedDates": tried,
         "action": action,
         "sharesByCode": {c: shares[c] for c in ALL_CODES},
         "totalShares": total,
